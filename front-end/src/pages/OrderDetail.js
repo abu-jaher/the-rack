@@ -1,27 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Package, MapPin, CreditCard, Loader, Calendar } from 'lucide-react';
-import { API_BASE, authHeaders } from '../utils/session';
+import api from '../utils/api';
+import { useStore } from '../context/StoreContext';
 
-const OrderDetail = ({ userEmail }) => {
+import { estimate } from '../utils/delivery';
+
+const OrderDetail = () => {
+  const { userEmail } = useStore();
   const { id } = useParams();
-  const navigate = useNavigate();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!userEmail) {
-      window.dispatchEvent(new Event('open-auth'));
-      navigate('/');
-      return;
-    }
     const fetchOrder = async () => {
       try {
-        const res = await axios.get(`${API_BASE}/orders/${id}`, {
-          headers: authHeaders(),
-        });
+        const res = await api.get(`/orders/${id}`);
         setOrder(res.data);
       } catch (err) {
         console.error('Order fetch error:', err);
@@ -32,7 +27,7 @@ const OrderDetail = ({ userEmail }) => {
     };
     fetchOrder();
     window.scrollTo(0, 0);
-  }, [id, userEmail, navigate]);
+  }, [id, userEmail]);
 
   if (loading) {
     return (
@@ -98,6 +93,11 @@ const OrderDetail = ({ userEmail }) => {
           </div>
         </div>
 
+        {/* Delivery estimate */}
+        <div className="bg-white rounded-3xl p-6 border border-gray-100 mb-6 text-sm">
+          <b>Estimated delivery:</b> {estimate(order)}
+        </div>
+
         {/* Items */}
         <div className="bg-white rounded-3xl border border-gray-100 overflow-hidden mb-6">
           <div className="p-6 sm:p-8">
@@ -107,7 +107,7 @@ const OrderDetail = ({ userEmail }) => {
             </h2>
             <div className="space-y-4">
               {order.items.map((item) => (
-                <div key={item.productId} className="flex items-center gap-4">
+                <div key={item.productId + item.size} className="flex items-center gap-4">
                   <img
                     src={item.image}
                     alt={item.name}
@@ -116,7 +116,7 @@ const OrderDetail = ({ userEmail }) => {
                   <div className="flex-grow min-w-0">
                     <p className="font-bold truncate">{item.name}</p>
                     <p className="text-sm text-gray-500">
-                      Qty {item.quantity} &middot; ${item.price.toFixed(2)} each
+                      {item.size && `Size ${item.size} \u00b7 `}Qty {item.quantity} &middot; ${item.price.toFixed(2)} each
                     </p>
                   </div>
                   <p className="font-bold whitespace-nowrap">
@@ -142,6 +142,12 @@ const OrderDetail = ({ userEmail }) => {
                   {order.shippingCost === 0 ? 'Free' : `$${order.shippingCost.toFixed(2)}`}
                 </span>
               </div>
+              {order.discount > 0 && (
+                <div className="flex justify-between text-green-700"><span>Discount ({order.promoCode})</span><span>-${order.discount.toFixed(2)}</span></div>
+              )}
+              {order.tax > 0 && (
+                <div className="flex justify-between text-gray-600"><span>Tax</span><span>${order.tax.toFixed(2)}</span></div>
+              )}
               <div className="flex justify-between font-extrabold text-lg pt-3 border-t border-gray-200 mt-3">
                 <span>Total</span>
                 <span>${order.total.toFixed(2)}</span>

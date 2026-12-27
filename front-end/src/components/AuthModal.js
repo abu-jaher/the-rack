@@ -21,8 +21,9 @@ const AuthModal = ({ onSuccess }) => {
       setError("");
       setOpen(true);
     };
-    const openRegister = () => {
+    const openRegister = (e) => {
       setMode("register");
+      if (e.detail?.email) setEmail(e.detail.email);
       setError("");
       setOpen(true);
     };
@@ -169,8 +170,8 @@ const AuthModal = ({ onSuccess }) => {
         </h2>
         <p className="text-sm text-gray-500 mt-2">
           {mode === "login"
-            ? "Sign in to keep your bag, orders, and saved items in sync."
-            : "Create an account to save your bag and check out faster."}
+            ? "Sign in to keep your cart and orders in sync."
+            : "Create an account to save your cart and check out faster."}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -254,7 +255,7 @@ const AuthModal = ({ onSuccess }) => {
         </p>
 
         <p className="text-[10px] text-gray-400 text-center mt-3 leading-relaxed">
-          Your bag is saved to this browser. Signing in moves it to your
+          Your cart is saved to this browser. Signing in moves it to your
           account so you can pick up where you left off on any device.
         </p>
       </div>

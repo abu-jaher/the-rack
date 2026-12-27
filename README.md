@@ -1,76 +1,76 @@
 # The Rack
 
-An AI-assisted clothing store built with React, Node.js, MongoDB, Stripe, and Open AI.
+An AI-assisted clothing store built with React, Node.js, MongoDB, Stripe and DeepSeek.
+
+## Features
+
+- Home page, product listing (search, filters, sort, pagination) and product detail pages
+- Sizes, cart drawer, wishlist, recently viewed
+- Guest or signed-in checkout in three steps: information, delivery, payment
+- Order confirmation, order history and estimated delivery dates
+- **Iba**, the AI stylist: product cards with image, size picker and Add to cart inside the chat
 
 ## Project structure
 
 ```
 the-rack/
-├── server/    Express API + MongoDB + Stripe + Open AI
-└── frontend/        React app (CRA)
+├── server/      Express API (app.js, lib/, test/)
+└── front-end/   React app (Create React App + Tailwind)
 ```
 
 ## Local development
 
-### Server
-
 ```bash
-cd "server"
+cd server
 npm install
-cp .env.example .env       # fill in your keys
-node seed.js               # one-time: populates the products collection
-npm run start-dev
+cp env.example .env        # fill in your keys
+npm run seed               # first time only: REPLACES all products
+npm run start-dev          # http://localhost:5001
+
+cd ../front-end
+npm install
+cp env.example .env        # add your Stripe publishable key
+npm start                  # http://localhost:3000
 ```
 
-Server runs on http://localhost:5001
+Orders use MongoDB transactions, so the database must be a replica set (Atlas is one).
 
-### UI
+## Tests
 
 ```bash
-cd "frontend"
-npm install
-cp .env.example .env       # fill in your Stripe publishable key
-npm start
+cd server
+npm test                   # chat parsing tests
+MONGODB_TEST_URI="mongodb://localhost:27017/?replicaSet=rs0" npm test   # plus API tests
 ```
 
-UI runs on http://localhost:3000
-
-## Tech stack
-
-- **Frontend:** React, React Router, Tailwind CSS, Stripe Elements, Lucide icons
-- **Backend:** Node.js, Express, MongoDB (Atlas), bcrypt, JWT
-- **Payments:** Stripe (test mode)
-- **AI:** Deepseek v3 (the in-store stylist, "Iba")
-
-## Deployment
-
-This repo deploys as a monorepo to Vercel (frontend) + Render (backend). Both
-platforms support specifying a root directory at deploy time so they can build
-from `frontend` and `server` respectively. See deployment notes
-in the project documentation.
+Stripe and the AI model are replaced by stand-ins in tests.
 
 ## Environment variables
 
-See `.env.example` in each folder for the complete list and descriptions.
+See `env.example` in each folder.
 
-**Server requires:**
-- `MONGODB_URI` (full Atlas connection string)
-- `JWT_SECRET` (long random string)
-- `STRIPE_SECRET_KEY` (sk_test_... from Stripe dashboard)
-- `DeepSeek_API_KEY`
-- `CLIENT_URL` (production frontend URL, comma-separated for multiple)
+| Server | Purpose |
+|---|---|
+| `MONGODB_URI` | Atlas connection string |
+| `JWT_SECRET` | Long random string |
+| `STRIPE_SECRET_KEY` | `sk_test_...` |
+| `STRIPE_WEBHOOK_SECRET` | Optional. Webhook for `payment_intent.succeeded` at `/webhooks/stripe` |
+| `DEEPSEEK_API_KEY` | For Iba |
+| `DEEPSEEK_MODEL` | Optional, default `deepseek-flash` |
+| `CLIENT_URL` | Production front-end URL(s), comma-separated |
+| `TAX_RATE`, `PROMO_CODES` | Optional, off by default |
 
-**UI requires:**
-- `REACT_APP_API_BASE` (production backend URL)
-- `REACT_APP_STRIPE_PUBLISHABLE_KEY` (pk_test_... from Stripe dashboard)
+| Front end | Purpose |
+|---|---|
+| `REACT_APP_API_BASE` | Server URL |
+| `REACT_APP_STRIPE_PUBLISHABLE_KEY` | `pk_test_...` |
 
-## Test Walkthrough
- 
-1. Visit https://the-rack-rosy.vercel.app/
-2. Wait ~30 seconds for the backend to wake up on first load
-3. Browse categories or open Iba (chat button, bottom right) and try prompts like *"warm jacket"*, *"running shoes in black"*, or *"help me build an outfit"*
-4. Add items to your cart as a guest
-5. Sign up — your guest cart will merge into your account
-6. Check out using Stripe test card `4242 4242 4242 4242`, any future date, any CVC, any postal code
-7. View your order under "My Orders"
-No real money is processed — Stripe is in test mode.
+## Deployment
+
+Front end on Vercel (root directory `front-end`), server on Render (root directory `server`).
+Deploy both together: the cart API now requires a size.
+
+## Demo
+
+https://the-rack-rosy.vercel.app/ runs Stripe in test mode. Use card `4242 4242 4242 4242`,
+any future date and any CVC.
