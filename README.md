@@ -70,7 +70,23 @@ See `env.example` in each folder.
 Front end on Vercel (root directory `front-end`), server on Render (root directory `server`).
 Deploy both together: the cart API now requires a size.
 
-## Demo
+## Demo and test checkout
 
-https://the-rack-rosy.vercel.app/ runs Stripe in test mode. Use card `4242 4242 4242 4242`,
-any future date and any CVC.
+Live site: https://the-rack-rosy.vercel.app/
+
+Checkout is a **dummy checkout**: Stripe runs with test keys, so no real money is charged.
+Do not enter a real card.
+
+| Field | What to enter |
+|---|---|
+| Card number | `4242 4242 4242 4242` |
+| Expiry date | Any future date, for example `12/34` |
+| CVC | Any 3 digits, for example `123` |
+| Postal/ZIP code (if asked) | Any valid format, for example `12345` |
+
+1. Add a product to your cart, from the store or from Iba's chat.
+2. Go to **Checkout** and enter an email and shipping address (no account needed).
+3. Choose standard or express delivery.
+4. Pay with the test card above to see the order confirmation.
+
+The server may take about 30 seconds to wake up on the first visit.
