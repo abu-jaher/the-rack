@@ -1,566 +1,292 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import axios from 'axios';
 import { loadStripe } from '@stripe/stripe-js';
-import {
-  Elements,
-  PaymentElement,
-  useStripe,
-  useElements,
-} from '@stripe/react-stripe-js';
-import {
-  ArrowLeft,
-  MapPin,
-  Truck,
-  Lock,
-  ShieldCheck,
-  Loader,
-  Check,
-} from 'lucide-react';
-import { API_BASE, authHeaders, cartConfig } from '../utils/session';
+import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
+import { Lock, Check, Loader, Store } from 'lucide-react';
+import api, { errorMessage } from '../utils/api';
+import { useStore } from '../context/StoreContext';
+import { Spinner, EmptyState } from '../components/Common';
+import { money } from '../utils/format';
 
-// Initialise Stripe once, outside the component, with the publishable key
-// from your client .env (REACT_APP_STRIPE_PUBLISHABLE_KEY).
-const stripePromise = loadStripe(process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY);
+// Initialised once. Without a key the rest of the shop must still work.
+const stripeKey = process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY;
+const stripePromise = stripeKey ? loadStripe(stripeKey) : null;
 
-const CheckoutForm = ({
-  userEmail,
-  totals,
-  shippingMethod,
-  setShippingMethod,
-  refreshTotals,
-  paymentIntentId,
-  onOrderPlaced,
-}) => {
+const STEPS = ['Information', 'Delivery', 'Payment'];
+const COUNTRIES = [['US', 'United States'], ['CA', 'Canada'], ['GB', 'United Kingdom'], ['DE', 'Germany'], ['FR', 'France'], ['AT', 'Austria'], ['AU', 'Australia'], ['JP', 'Japan']];
+const EMPTY = { fullName: '', line1: '', line2: '', city: '', state: '', postalCode: '', country: 'US', phone: '' };
+const FIELDS = [
+  ['fullName', 'Full name', 'name', true, 2],
+  ['line1', 'Address', 'address-line1', true, 2],
+  ['line2', 'Apartment, suite, etc. (optional)', 'address-line2', false, 2],
+  ['city', 'City', 'address-level2', true, 1],
+  ['state', 'State / region', 'address-level1', true, 1],
+  ['postalCode', 'Postal code', 'postal-code', true, 1],
+  ['phone', 'Phone (optional)', 'tel', false, 1],
+];
+const input = 'w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-sm focus:border-gray-900 outline-none';
+const button = 'w-full sm:w-auto bg-gray-900 text-white px-8 py-4 rounded-2xl font-bold hover:bg-indigo-600 disabled:bg-gray-400 flex items-center justify-center gap-2';
+
+// Draft survives a refresh, for this tab only.
+const loadDraft = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem('checkoutDraft')) || {};
+  } catch (_) {
+    return {};
+  }
+};
+
+const PaymentForm = ({ total, email, address }) => {
   const stripe = useStripe();
   const elements = useElements();
   const navigate = useNavigate();
-
-  const [submitting, setSubmitting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [address, setAddress] = useState({
-    fullName: '',
-    line1: '',
-    line2: '',
-    city: '',
-    state: '',
-    postalCode: '',
-    country: 'US',
-    phone: '',
-  });
 
-  const updateField = (field) => (e) => {
-    setAddress((prev) => ({ ...prev, [field]: e.target.value }));
-  };
-
-  const validateAddress = () => {
-    const required = ['fullName', 'line1', 'city', 'state', 'postalCode', 'country'];
-    for (const field of required) {
-      if (!address[field]?.trim()) {
-        return `Please fill in your ${field.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
-      }
-    }
-    return null;
-  };
-
-  const handleSubmit = async (e) => {
+  const pay = async (e) => {
     e.preventDefault();
-    if (!stripe || !elements || submitting) return;
-
+    if (!stripe || !elements || busy) return;
+    setBusy(true);
     setError('');
-
-    const addressError = validateAddress();
-    if (addressError) {
-      setError(addressError);
+    // Cards needing extra verification come back to /checkout/complete.
+    const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      redirect: 'if_required',
+      confirmParams: {
+        return_url: `${window.location.origin}/checkout/complete`,
+        receipt_email: email,
+        shipping: { name: address.fullName, address: { line1: address.line1, line2: address.line2, city: address.city, state: address.state, postal_code: address.postalCode, country: address.country } },
+      },
+    });
+    if (stripeError) {
+      setError(stripeError.message || 'Payment failed.');
+      setBusy(false);
       return;
     }
-
-    setSubmitting(true);
-
-    try {
-      // 1. Confirm the payment with Stripe.
-      //    redirect: 'if_required' keeps the user on this page when no 3DS step is needed.
-      const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
-        elements,
-        redirect: 'if_required',
-      });
-
-      if (stripeError) {
-        setError(stripeError.message || 'Payment failed.');
-        setSubmitting(false);
-        return;
-      }
-
-      if (!paymentIntent || paymentIntent.status !== 'succeeded') {
-        setError('Payment did not complete. Please try again.');
-        setSubmitting(false);
-        return;
-      }
-
-      // 2. Tell our server to finalise the order
-      const orderRes = await axios.post(
-        `${API_BASE}/orders`,
-        {
-          paymentIntentId: paymentIntent.id,
-          shippingAddress: address,
-          shippingMethod,
-        },
-        { headers: authHeaders() }
-      );
-
-      onOrderPlaced();
-      navigate(`/order-confirmation/${orderRes.data.orderId}`);
-    } catch (err) {
-      const msg =
-        err?.response?.data?.error || 'Could not place your order. Please try again.';
-      setError(msg);
-      setSubmitting(false);
-    }
+    navigate(`/checkout/complete?payment_intent=${paymentIntent.id}`, { replace: true });
   };
 
-  const inputClass =
-    'w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:bg-white focus:border-gray-900 outline-none transition-colors';
-  const labelClass =
-    'text-[11px] font-bold uppercase tracking-widest text-gray-500 block mb-1.5';
-
   return (
-    <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
-      {/* ------ Left column: form ------ */}
-      <div className="lg:col-span-2 space-y-8">
-
-        {/* Contact */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100">
-          <h2 className="text-lg font-bold flex items-center gap-2 mb-1">
-            <span className="bg-gray-900 text-white w-7 h-7 rounded-full flex items-center justify-center text-sm">
-              1
-            </span>
-            Contact
-          </h2>
-          <p className="text-sm text-gray-500 mb-5 ml-9">
-            Order updates will be sent to this email.
-          </p>
-          <div className="ml-0 sm:ml-9">
-            <input
-              type="email"
-              value={userEmail}
-              disabled
-              className={`${inputClass} bg-gray-100 text-gray-700`}
-            />
-          </div>
-        </section>
-
-        {/* Shipping address */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100">
-          <h2 className="text-lg font-bold flex items-center gap-2 mb-1">
-            <span className="bg-gray-900 text-white w-7 h-7 rounded-full flex items-center justify-center text-sm">
-              2
-            </span>
-            Shipping address
-          </h2>
-          <p className="text-sm text-gray-500 mb-5 ml-9 flex items-center gap-1">
-            <MapPin size={12} /> Where should we send your order?
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2">
-              <label className={labelClass}>Full name</label>
-              <input
-                type="text"
-                value={address.fullName}
-                onChange={updateField('fullName')}
-                className={inputClass}
-                placeholder="Jane Doe"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={labelClass}>Address line 1</label>
-              <input
-                type="text"
-                value={address.line1}
-                onChange={updateField('line1')}
-                className={inputClass}
-                placeholder="123 Main Street"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={labelClass}>Address line 2 (optional)</label>
-              <input
-                type="text"
-                value={address.line2}
-                onChange={updateField('line2')}
-                className={inputClass}
-                placeholder="Apt, suite, etc."
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>City</label>
-              <input
-                type="text"
-                value={address.city}
-                onChange={updateField('city')}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>State / Region</label>
-              <input
-                type="text"
-                value={address.state}
-                onChange={updateField('state')}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>Postal code</label>
-              <input
-                type="text"
-                value={address.postalCode}
-                onChange={updateField('postalCode')}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>Country</label>
-              <select
-                value={address.country}
-                onChange={updateField('country')}
-                className={inputClass}
-              >
-                <option value="US">United States</option>
-                <option value="CA">Canada</option>
-                <option value="GB">United Kingdom</option>
-                <option value="DE">Germany</option>
-                <option value="FR">France</option>
-                <option value="AT">Austria</option>
-                <option value="AU">Australia</option>
-                <option value="JP">Japan</option>
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={labelClass}>Phone (optional)</label>
-              <input
-                type="tel"
-                value={address.phone}
-                onChange={updateField('phone')}
-                className={inputClass}
-                placeholder="For delivery updates"
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Shipping method */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100">
-          <h2 className="text-lg font-bold flex items-center gap-2 mb-1">
-            <span className="bg-gray-900 text-white w-7 h-7 rounded-full flex items-center justify-center text-sm">
-              3
-            </span>
-            Shipping method
-          </h2>
-          <p className="text-sm text-gray-500 mb-5 ml-9 flex items-center gap-1">
-            <Truck size={12} /> When would you like to receive it?
-          </p>
-
-          <div className="space-y-3">
-            <label
-              className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition ${
-                shippingMethod === 'standard'
-                  ? 'border-gray-900 bg-gray-50'
-                  : 'border-gray-200 hover:border-gray-400'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="radio"
-                  name="shipping"
-                  checked={shippingMethod === 'standard'}
-                  onChange={() => {
-                    setShippingMethod('standard');
-                    refreshTotals('standard');
-                  }}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-bold text-sm">Standard Delivery</p>
-                  <p className="text-xs text-gray-500 mt-0.5">5 to 7 business days</p>
-                </div>
-              </div>
-              <span className="font-bold text-sm">
-                {totals?.shippingCost === 0 ? 'Free' : `$${totals?.shippingCost?.toFixed(2) || '8.00'}`}
-              </span>
-            </label>
-
-            <label
-              className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition ${
-                shippingMethod === 'express'
-                  ? 'border-gray-900 bg-gray-50'
-                  : 'border-gray-200 hover:border-gray-400'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="radio"
-                  name="shipping"
-                  checked={shippingMethod === 'express'}
-                  onChange={() => {
-                    setShippingMethod('express');
-                    refreshTotals('express');
-                  }}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-bold text-sm">Express Delivery</p>
-                  <p className="text-xs text-gray-500 mt-0.5">1 to 2 business days</p>
-                </div>
-              </div>
-              <span className="font-bold text-sm">$20.00</span>
-            </label>
-          </div>
-        </section>
-
-        {/* Payment */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100">
-          <h2 className="text-lg font-bold flex items-center gap-2 mb-1">
-            <span className="bg-gray-900 text-white w-7 h-7 rounded-full flex items-center justify-center text-sm">
-              4
-            </span>
-            Payment
-          </h2>
-          <p className="text-sm text-gray-500 mb-5 ml-9 flex items-center gap-1">
-            <ShieldCheck size={12} /> Encrypted by Stripe. We never see your card details.
-          </p>
-
-          <PaymentElement />
-        </section>
-      </div>
-
-      {/* ------ Right column: order summary ------ */}
-      <div className="lg:col-span-1">
-        <div className="bg-white rounded-3xl p-6 border border-gray-100 lg:sticky lg:top-24">
-          <h3 className="font-bold text-lg mb-5">Order summary</h3>
-
-          {totals?.lineItems && (
-            <div className="space-y-3 mb-5 pb-5 border-b border-gray-100 max-h-72 overflow-y-auto">
-              {totals.lineItems.map((item) => (
-                <div key={item.productId} className="flex items-center gap-3">
-                  <div className="relative flex-shrink-0">
-                    <img
-                      src={item.image}
-                      alt={item.name}
-                      className="w-14 h-14 rounded-xl object-cover bg-gray-100"
-                    />
-                    <span className="absolute -top-1 -right-1 bg-gray-900 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                      {item.quantity}
-                    </span>
-                  </div>
-                  <div className="flex-grow min-w-0">
-                    <p className="font-bold text-sm truncate">{item.name}</p>
-                    <p className="text-xs text-gray-500">
-                      ${item.price.toFixed(2)} each
-                    </p>
-                  </div>
-                  <p className="font-bold text-sm whitespace-nowrap">
-                    ${(item.price * item.quantity).toFixed(2)}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="space-y-2 text-sm pb-4 border-b border-gray-100">
-            <div className="flex justify-between text-gray-600">
-              <span>Subtotal</span>
-              <span>${totals?.subtotal?.toFixed(2) || '0.00'}</span>
-            </div>
-            <div className="flex justify-between text-gray-600">
-              <span>Shipping</span>
-              <span>
-                {totals?.shippingCost === 0 ? 'Free' : `$${totals?.shippingCost?.toFixed(2) || '0.00'}`}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex justify-between items-baseline pt-4 mb-5">
-            <span className="font-bold">Total</span>
-            <span className="font-extrabold text-2xl">
-              ${totals?.total?.toFixed(2) || '0.00'}
-            </span>
-          </div>
-
-          {error && (
-            <div className="mb-4 bg-red-50 border border-red-100 text-red-700 text-sm px-4 py-3 rounded-2xl">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={!stripe || submitting}
-            className="w-full bg-gray-900 text-white py-4 rounded-2xl font-bold hover:bg-indigo-600 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {submitting ? (
-              <>
-                <Loader size={16} className="animate-spin" />
-                <span>Processing...</span>
-              </>
-            ) : (
-              <>
-                <Lock size={14} />
-                <span>Pay ${totals?.total?.toFixed(2) || '0.00'}</span>
-              </>
-            )}
-          </button>
-
-          <p className="text-[11px] text-gray-400 text-center mt-4 leading-relaxed">
-            By placing your order you agree to The Rack's terms and our
-            privacy policy. Test mode: use card 4242 4242 4242 4242 with any
-            future date and any CVC.
-          </p>
-        </div>
-      </div>
+    <form onSubmit={pay}>
+      <PaymentElement />
+      {error && <p role="alert" className="mt-4 bg-red-50 text-red-700 text-sm rounded-xl p-3">{error}</p>}
+      <button disabled={!stripe || busy} className={`${button} mt-6 sm:w-full`}>
+        {busy ? <><Loader size={16} className="animate-spin" /> Processing...</> : <><Lock size={14} /> Pay {money(total)}</>}
+      </button>
     </form>
   );
 };
 
-const Checkout = ({ userEmail, onOrderPlaced }) => {
-  const navigate = useNavigate();
-  const [clientSecret, setClientSecret] = useState('');
-  const [paymentIntentId, setPaymentIntentId] = useState('');
-  const [totals, setTotals] = useState(null);
-  const [shippingMethod, setShippingMethod] = useState('standard');
-  const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState('');
+const Checkout = () => {
+  const { userEmail, cart, cartLoading, config } = useStore();
+  const draft = loadDraft();
+  const [step, setStep] = useState(0);
+  const [email, setEmail] = useState(draft.email || '');
+  const [address, setAddress] = useState({ ...EMPTY, ...draft.address });
+  const [method, setMethod] = useState('standard');
+  const [promoInput, setPromoInput] = useState('');
+  const [promo, setPromo] = useState('');
+  const [quote, setQuote] = useState(null);
+  const [payment, setPayment] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  // Auth gate: redirect non-authed users back to cart
+  const contactEmail = userEmail || email;
+  const cartKey = cart.map((i) => `${i._id}:${i.size}:${i.quantity}`).join('|');
+
+  const getQuote = useCallback(async (shippingMethod, promoCode) => {
+    const res = await api.post('/checkout/quote', { shippingMethod, promoCode });
+    setQuote(res.data);
+    setError('');
+  }, []);
+
   useEffect(() => {
-    if (!userEmail) {
-      window.dispatchEvent(new Event('open-auth'));
-      navigate('/cart');
-    }
-  }, [userEmail, navigate]);
+    if (!cartKey) return;
+    getQuote(method, promo).catch((err) => setError(errorMessage(err)));
+  }, [cartKey, method, promo, userEmail, getQuote]);
 
-  // Cart guard: don't even create a PaymentIntent for an empty cart
+  // Anything that changes the price or owner makes an existing payment stale.
   useEffect(() => {
-    const init = async () => {
-      if (!userEmail) return;
-      try {
-        const cartRes = await axios.get(`${API_BASE}/cart`, cartConfig());
-        if (!cartRes.data || cartRes.data.length === 0) {
-          navigate('/cart');
-          return;
-        }
-        await createIntent('standard');
-      } catch (err) {
-        console.error('Checkout init error:', err);
-        setPageError('Could not start checkout. Please try again.');
-        setLoading(false);
-      }
-    };
-    init();
-    // eslint-disable-next-line
-  }, [userEmail]);
+    setPayment(null);
+    setStep((s) => Math.min(s, 1));
+  }, [cartKey, method, promo, userEmail]);
 
-  const createIntent = async (method) => {
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
+
+  if (cartLoading) return <Spinner />;
+  if (!cart.length) return <div className="max-w-xl mx-auto py-16 px-4"><EmptyState title="Your cart is empty" /></div>;
+
+  const toDelivery = (e) => {
+    e.preventDefault();
     try {
-      setLoading(true);
-      const res = await axios.post(
-        `${API_BASE}/checkout/create-payment-intent`,
-        { shippingMethod: method },
-        { headers: authHeaders() }
-      );
-      setClientSecret(res.data.clientSecret);
-      setPaymentIntentId(res.data.paymentIntentId);
-      setTotals({
-        subtotal: res.data.subtotal,
-        shippingCost: res.data.shippingCost,
-        total: res.data.total,
-        lineItems: res.data.lineItems,
-      });
+      sessionStorage.setItem('checkoutDraft', JSON.stringify({ email, address }));
+    } catch (_) {}
+    setStep(1);
+  };
+
+  const toPayment = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post('/checkout/create-payment-intent', { email: contactEmail, shippingAddress: address, shippingMethod: method, promoCode: promo });
+      setPayment(res.data);
+      setQuote(res.data);
+      setStep(2);
     } catch (err) {
-      console.error('Payment intent error:', err);
-      setPageError(err?.response?.data?.error || 'Could not start checkout.');
+      setError(errorMessage(err, 'Could not start payment.'));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  // When the user changes shipping method, recompute totals + create a new PaymentIntent.
-  const refreshTotals = (method) => {
-    createIntent(method);
+  const applyPromo = async (e) => {
+    e.preventDefault();
+    const code = promoInput.trim();
+    if (!code) return;
+    try {
+      await getQuote(method, code);
+      setPromo(code);
+      setPromoInput('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
   };
 
-  if (loading && !clientSecret) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <Loader size={32} className="animate-spin mx-auto text-indigo-600" />
-          <p className="mt-4 text-gray-500 text-sm">Preparing your checkout...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (pageError) {
-    return (
-      <div className="max-w-md mx-auto px-4 py-20 text-center">
-        <p className="text-red-600 mb-4">{pageError}</p>
-        <Link to="/cart" className="text-indigo-600 hover:underline font-medium">
-          Back to your bag
-        </Link>
-      </div>
-    );
-  }
-
-  if (!clientSecret) return null;
-
-  const stripeAppearance = {
-    theme: 'stripe',
-    variables: {
-      colorPrimary: '#111827',
-      colorText: '#111827',
-      borderRadius: '12px',
-      fontFamily: 'Manrope, system-ui, sans-serif',
-      spacingUnit: '4px',
-    },
-  };
+  const review = (label, value, target) => (
+    <div className="flex gap-3 p-4 text-sm">
+      <span className="w-16 text-gray-500 flex-shrink-0">{label}</span>
+      <span className="flex-grow min-w-0 break-words">{value}</span>
+      <button type="button" onClick={() => { setPayment(null); setStep(target); }} className="text-indigo-600 font-bold">Edit</button>
+    </div>
+  );
+  const addressLine = [address.line1, address.line2, address.city, `${address.state} ${address.postalCode}`, address.country].filter(Boolean).join(', ');
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <Link
-          to="/cart"
-          className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-indigo-600 mb-4"
-        >
-          <ArrowLeft size={14} /> Back to bag
-        </Link>
+    <div className="max-w-6xl mx-auto px-4 py-6">
+      <header className="flex items-center justify-between border-b pb-4 mb-6">
+        <Link to="/" className="flex items-center gap-2 font-bold text-lg"><Store size={20} className="text-indigo-600" /> TheRack</Link>
+        <Link to="/cart" className="text-sm text-indigo-600 font-bold">Back to cart</Link>
+      </header>
 
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-2">Checkout</h1>
-        <p className="text-sm text-gray-500 mb-10 flex items-center gap-1.5">
-          <Lock size={12} /> Secure checkout, encrypted end-to-end
-        </p>
+      <ol className="flex items-center gap-3 text-sm mb-8">
+        {STEPS.map((name, i) => (
+          <li key={name} aria-current={i === step ? 'step' : undefined} className={`flex items-center gap-2 ${i === step ? 'font-bold' : 'text-gray-400'}`}>
+            <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${i <= step ? 'bg-gray-900 text-white' : 'bg-gray-200'}`}>{i < step ? <Check size={12} /> : i + 1}</span>
+            {name}
+          </li>
+        ))}
+      </ol>
 
-        <Elements
-          stripe={stripePromise}
-          options={{ clientSecret, appearance: stripeAppearance }}
-        >
-          <CheckoutForm
-            userEmail={userEmail}
-            totals={totals}
-            shippingMethod={shippingMethod}
-            setShippingMethod={setShippingMethod}
-            refreshTotals={refreshTotals}
-            paymentIntentId={paymentIntentId}
-            onOrderPlaced={onOrderPlaced}
-          />
-        </Elements>
+      <div className="flex flex-col-reverse lg:grid lg:grid-cols-5 gap-10 items-start">
+        <div className="lg:col-span-3 w-full">
+          {step === 0 && (
+            <form onSubmit={toDelivery} className="space-y-6">
+              <section>
+                <div className="flex justify-between items-baseline mb-3">
+                  <h2 className="font-bold text-lg">Contact</h2>
+                  {!userEmail && <button type="button" onClick={() => window.dispatchEvent(new Event('open-auth'))} className="text-sm text-indigo-600 font-bold">Have an account? Sign in</button>}
+                </div>
+                <input type="email" required autoComplete="email" aria-label="Email" placeholder="Email" value={contactEmail} disabled={Boolean(userEmail)} onChange={(e) => setEmail(e.target.value)} className={`${input} disabled:bg-gray-100`} />
+                {!userEmail && <p className="text-xs text-gray-500 mt-2">No account needed. You can check out as a guest.</p>}
+              </section>
+              <section>
+                <h2 className="font-bold text-lg mb-3">Shipping address</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="sm:col-span-2 text-xs font-bold text-gray-500">Country
+                    <select autoComplete="country" value={address.country} onChange={(e) => setAddress({ ...address, country: e.target.value })} className={`${input} mt-1 text-gray-900 font-normal`}>
+                      {COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                    </select>
+                  </label>
+                  {FIELDS.map(([key, label, autoComplete, required, span]) => (
+                    <label key={key} className={`text-xs font-bold text-gray-500 ${span === 2 ? 'sm:col-span-2' : ''}`}>{label}
+                      <input type={key === 'phone' ? 'tel' : 'text'} autoComplete={autoComplete} required={required} pattern={required ? '.*\\S.*' : undefined} maxLength={120} value={address[key]} onChange={(e) => setAddress({ ...address, [key]: e.target.value })} className={`${input} mt-1 text-gray-900 font-normal`} />
+                    </label>
+                  ))}
+                </div>
+              </section>
+              <button className={button}>Continue to delivery</button>
+            </form>
+          )}
+
+          {step === 1 && (
+            <div className="space-y-6">
+              <div className="border rounded-2xl bg-white divide-y">
+                {review('Contact', contactEmail, 0)}
+                {review('Ship to', `${address.fullName}, ${addressLine}`, 0)}
+              </div>
+              <fieldset className="space-y-3">
+                <legend className="font-bold text-lg mb-3">Delivery method</legend>
+                {[['standard', 'Standard delivery', '5 to 7 business days', quote && quote.subtotal >= config.freeShippingThreshold ? 0 : config.standardShipping],
+                  ['express', 'Express delivery', '1 to 2 business days', config.expressShipping]].map(([value, title, time, cost]) => (
+                  <label key={value} className={`flex items-center gap-3 p-4 rounded-2xl border bg-white cursor-pointer ${method === value ? 'border-gray-900 ring-1 ring-gray-900' : 'border-gray-200'}`}>
+                    <input type="radio" name="delivery" checked={method === value} onChange={() => setMethod(value)} />
+                    <span className="flex-grow"><b className="text-sm block">{title}</b><span className="text-xs text-gray-500">{time}</span></span>
+                    <b className="text-sm">{cost === 0 ? 'Free' : money(cost)}</b>
+                  </label>
+                ))}
+              </fieldset>
+              {!stripeKey && <p className="text-sm text-red-600">Payments are not configured. Set REACT_APP_STRIPE_PUBLISHABLE_KEY.</p>}
+              <button onClick={toPayment} disabled={busy || !stripeKey || !quote} className={button}>{busy ? <Loader size={16} className="animate-spin" /> : 'Continue to payment'}</button>
+            </div>
+          )}
+
+          {step === 2 && payment && (
+            <div className="space-y-6">
+              <div className="border rounded-2xl bg-white divide-y">
+                {review('Contact', contactEmail, 0)}
+                {review('Ship to', `${address.fullName}, ${addressLine}`, 0)}
+                {review('Method', payment.shippingMethod === 'express' ? 'Express delivery' : 'Standard delivery', 1)}
+              </div>
+              <section>
+                <h2 className="font-bold text-lg mb-1">Payment</h2>
+                <p className="text-xs text-gray-500 mb-4">Encrypted by Stripe. Test mode: card 4242 4242 4242 4242, any future date and any CVC.</p>
+                <Elements key={payment.clientSecret} stripe={stripePromise} options={{ clientSecret: payment.clientSecret, appearance: { variables: { colorPrimary: '#111827', borderRadius: '12px' } } }}>
+                  <PaymentForm total={payment.total} email={contactEmail} address={address} />
+                </Elements>
+              </section>
+            </div>
+          )}
+          {error && <p role="alert" className="mt-4 bg-red-50 text-red-700 text-sm rounded-xl p-3">{error} <Link to="/cart" className="underline">Review cart</Link></p>}
+        </div>
+
+        <aside className="lg:col-span-2 w-full bg-white border rounded-3xl p-5 lg:sticky lg:top-6">
+          <h2 className="font-bold mb-4">Order summary</h2>
+          <ul className="space-y-3 max-h-72 overflow-y-auto pt-2">
+            {cart.map((i) => (
+              <li key={i._id} className="flex gap-3 items-center text-sm">
+                <span className="relative">
+                  <img src={i.productDetails.image} alt="" className="w-14 h-16 rounded-lg object-cover bg-gray-100" />
+                  <span className="absolute -top-2 -right-2 bg-gray-700 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center">{i.quantity || 1}</span>
+                </span>
+                <span className="flex-grow min-w-0"><b className="block truncate">{i.productDetails.name}</b><span className="text-xs text-gray-500">Size {i.size || 'not chosen'}</span></span>
+                <b>{money(i.productDetails.price * (i.quantity || 1))}</b>
+              </li>
+            ))}
+          </ul>
+          {config.promoEnabled && (
+            <div className="mt-4 border-t pt-4">
+              {promo ? (
+                <p className="text-sm flex justify-between"><span>Code <b>{promo.toUpperCase()}</b> applied</span><button onClick={() => setPromo('')} className="text-indigo-600 font-bold">Remove</button></p>
+              ) : (
+                <form onSubmit={applyPromo} className="flex gap-2">
+                  <input value={promoInput} onChange={(e) => setPromoInput(e.target.value)} placeholder="Promo code" aria-label="Promo code" className={input} />
+                  <button className="border rounded-xl px-4 font-bold text-sm">Apply</button>
+                </form>
+              )}
+            </div>
+          )}
+          {quote && (
+            <dl className="mt-4 border-t pt-4 space-y-2 text-sm">
+              <div className="flex justify-between"><dt>Subtotal</dt><dd>{money(quote.subtotal)}</dd></div>
+              {quote.discount > 0 && <div className="flex justify-between text-green-700"><dt>Discount</dt><dd>-{money(quote.discount)}</dd></div>}
+              <div className="flex justify-between"><dt>Shipping</dt><dd>{quote.shippingCost === 0 ? 'Free' : money(quote.shippingCost)}</dd></div>
+              {quote.tax > 0 && <div className="flex justify-between"><dt>Tax</dt><dd>{money(quote.tax)}</dd></div>}
+              <div className="flex justify-between text-lg font-extrabold border-t pt-3"><dt>Total</dt><dd>{money(quote.total)}</dd></div>
+            </dl>
+          )}
+        </aside>
       </div>
     </div>
   );

@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { useParams, Link } from 'react-router-dom';
 import { Check, Package, ArrowRight, ShoppingBag, Loader } from 'lucide-react';
-import { API_BASE, authHeaders } from '../utils/session';
+import api from '../utils/api';
+import { useStore } from '../context/StoreContext';
+
+import { estimate } from '../utils/delivery';
 
 const OrderConfirmation = () => {
+  const { userEmail } = useStore();
   const { id } = useParams();
-  const navigate = useNavigate();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -14,9 +16,7 @@ const OrderConfirmation = () => {
   useEffect(() => {
     const fetchOrder = async () => {
       try {
-        const res = await axios.get(`${API_BASE}/orders/${id}`, {
-          headers: authHeaders(),
-        });
+        const res = await api.get(`/orders/${id}`);
         setOrder(res.data);
       } catch (err) {
         console.error('Order fetch error:', err);
@@ -66,11 +66,10 @@ const OrderConfirmation = () => {
           </div>
           <h1 className="font-display text-4xl sm:text-5xl font-medium tracking-tight text-gray-900">
             Thank you, your order is{' '}
-            <em className="italic font-light text-indigo-600">on its way</em>.
+            <em className="italic font-light text-indigo-600">confirmed</em>.
           </h1>
           <p className="text-gray-600 mt-4 text-base">
-            We've sent a confirmation to{' '}
-            <span className="font-semibold text-gray-900">{order.email}</span>.
+            Order for <span className="font-semibold text-gray-900">{order.email}</span>. Estimated delivery: {estimate(order)}.
           </p>
           <div className="mt-4 inline-flex items-center gap-3 text-sm">
             <span className="text-gray-500">Order</span>
@@ -92,7 +91,7 @@ const OrderConfirmation = () => {
             </h2>
             <div className="space-y-4">
               {order.items.map((item) => (
-                <div key={item.productId} className="flex items-center gap-4">
+                <div key={item.productId + item.size} className="flex items-center gap-4">
                   <img
                     src={item.image}
                     alt={item.name}
@@ -101,7 +100,7 @@ const OrderConfirmation = () => {
                   <div className="flex-grow min-w-0">
                     <p className="font-bold truncate">{item.name}</p>
                     <p className="text-sm text-gray-500">
-                      Quantity: {item.quantity} &middot; ${item.price.toFixed(2)} each
+                      {item.size && `Size ${item.size} \u00b7 `}Quantity: {item.quantity} &middot; ${item.price.toFixed(2)} each
                     </p>
                   </div>
                   <p className="font-bold whitespace-nowrap">
@@ -130,6 +129,12 @@ const OrderConfirmation = () => {
                   {order.shippingCost === 0 ? 'Free' : `$${order.shippingCost.toFixed(2)}`}
                 </span>
               </div>
+              {order.discount > 0 && (
+                <div className="flex justify-between text-green-700"><span>Discount ({order.promoCode})</span><span>-${order.discount.toFixed(2)}</span></div>
+              )}
+              {order.tax > 0 && (
+                <div className="flex justify-between text-gray-600"><span>Tax</span><span>${order.tax.toFixed(2)}</span></div>
+              )}
               <div className="flex justify-between font-extrabold text-lg pt-3 border-t border-gray-200 mt-3">
                 <span>Total paid</span>
                 <span>${order.total.toFixed(2)}</span>
@@ -169,15 +174,23 @@ const OrderConfirmation = () => {
 
         {/* CTAs */}
         <div className="mt-10 flex flex-col sm:flex-row gap-3 justify-center">
+          {!userEmail && (
+            <button
+              onClick={() => window.dispatchEvent(new CustomEvent('open-auth-register', { detail: { email: order.email } }))}
+              className="inline-flex items-center justify-center gap-2 bg-indigo-600 text-white px-7 py-3.5 rounded-full font-bold text-sm"
+            >
+              Create an account to track it
+            </button>
+          )}
           <Link
-            to="/orders"
+            to={userEmail ? '/orders' : `/orders/${order._id}`}
             className="inline-flex items-center justify-center gap-2 bg-gray-900 text-white px-7 py-3.5 rounded-full font-bold text-sm hover:bg-indigo-600 transition-colors"
           >
-            View all orders
+            {userEmail ? 'View all orders' : 'View order'}
             <ArrowRight size={16} />
           </Link>
           <Link
-            to="/"
+            to="/shop"
             className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full font-bold text-sm text-gray-900 hover:bg-black/5 transition-colors border border-black/15"
           >
             <ShoppingBag size={14} />

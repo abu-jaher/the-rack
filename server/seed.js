@@ -5,6 +5,7 @@ const uri =
   process.env.MONGODB_URI ||
   `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.sdgvpqs.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 const client = new MongoClient(uri);
+const { sizesFor } = require("./lib/catalog");
 
 // Image URL helper. Always uses Unsplash's standard hotlink params so we
 // get optimised, properly-sized images and Unsplash treats it as legit
@@ -85,7 +86,7 @@ async function seedDB() {
     await collection.deleteMany({});
     console.log("Cleared existing products.");
 
-    const result = await collection.insertMany(products);
+    const result = await collection.insertMany(products.map((p) => ({ ...p, sizes: sizesFor(p) })));
     console.log(`${result.insertedCount} products successfully added!`);
 
     const counts = await collection

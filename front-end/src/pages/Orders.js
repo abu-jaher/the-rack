@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import { Package, Calendar, ChevronRight, Loader, ShoppingBag } from 'lucide-react';
-import { API_BASE, authHeaders } from '../utils/session';
+import api from '../utils/api';
+import { useStore } from '../context/StoreContext';
 
-const Orders = ({ userEmail }) => {
+const Orders = () => {
+  const { userEmail } = useStore();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -18,9 +19,7 @@ const Orders = ({ userEmail }) => {
     }
     const fetchOrders = async () => {
       try {
-        const res = await axios.get(`${API_BASE}/orders`, {
-          headers: authHeaders(),
-        });
+        const res = await api.get('/orders');
         setOrders(res.data);
       } catch (err) {
         console.error('Orders fetch error:', err);
@@ -68,7 +67,7 @@ const Orders = ({ userEmail }) => {
               When you place your first order, it will show up here.
             </p>
             <Link
-              to="/"
+              to="/shop"
               className="inline-flex items-center gap-2 bg-gray-900 text-white px-6 py-3 rounded-full font-bold text-sm hover:bg-indigo-600 transition-colors"
             >
               <ShoppingBag size={14} />
@@ -99,7 +98,7 @@ const Orders = ({ userEmail }) => {
                       <div className="flex -space-x-3">
                         {previewImages.map((item, idx) => (
                           <img
-                            key={item.productId}
+                            key={item.productId + item.size}
                             src={item.image}
                             alt=""
                             className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover bg-gray-100 border-2 border-white"
