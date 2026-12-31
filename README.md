@@ -43,7 +43,17 @@ npm test                   # chat parsing tests
 MONGODB_TEST_URI="mongodb://localhost:27017/?replicaSet=rs0" npm test   # plus API tests
 ```
 
-Stripe and the AI model are replaced by stand-ins in tests.
+Browser tests (Playwright) cover guest checkout and adding to cart from Iba's chat.
+They need MongoDB running as a replica set, and they **replace all products** in that
+database, so use a local one:
+
+```bash
+cd front-end && npm install && REACT_APP_API_BASE=http://localhost:5001 REACT_APP_STRIPE_PUBLISHABLE_KEY=pk_test_placeholder npm run build
+cd ../e2e && npm install && npx playwright install chromium && npm test
+```
+
+Stripe and the AI model are replaced by stand-ins in tests. GitHub Actions runs the
+server tests, the build and the browser tests on every push.
 
 ## Environment variables
 
